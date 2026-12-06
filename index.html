@@ -408,7 +408,6 @@ const BATTLE = {
     win: 'AXOLOTL gave up. You found a secret!',
     winSay: 'fine. you win. this time.',
     lose: 'You lost.',
-    loseAfter: 'AXOLOTL is very happy for itself.',
   },
 };
 
@@ -1051,8 +1050,8 @@ async function lose() {
   dance.alt = 'The pixel axolotl claps and dances because you lost';
   dance.src = calm ? 'media/axolotl-clap-still.png' : 'media/axolotl-clap.gif';
   B.field.appendChild(dance);
-  B.msg.parentElement.classList.add('is-lost');
-  typeInto(B.msg, BATTLE.lines.loseAfter);
+  // one pass of the dance (the GIF is 6.8 s), then the box rests on the standing axolotl
+  setTimeout(() => dance.remove(), calm ? 2500 : 6900);
 }
 
 /* ── depth meter ───────────────────────────────────────────── */
