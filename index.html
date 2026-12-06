@@ -162,7 +162,10 @@
     .moves { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .moves[hidden], .fight[hidden] { display: none; }
     @media (hover: hover) { .move:hover, .fight:hover { border-color: var(--gold); color: var(--gold); } .fight:hover { color: var(--ink); background: #ffe199; } }
-    .move:disabled { opacity: .5; cursor: default; }
+    .move:disabled { cursor: default; }
+    .move.locked { border-style: dashed; border-color: #6f8ea3; color: #b5dcec; font-size: 18px; }
+    .move small { display: block; font: 18px/1 'VT323', monospace; letter-spacing: 0; margin-top: 2px; }
+    .fight:disabled { opacity: .6; cursor: default; }
     .float { position: absolute; z-index: 5; transform: translateX(-50%); font: 700 30px 'Pixelify Sans', sans-serif; text-shadow: 3px 3px 0 var(--ink); pointer-events: none; animation: rise 1s steps(5) forwards; }
     @keyframes rise { to { translate: 0 -40px; opacity: 0; } }
     .foe-axo.hit svg { animation: blinkhit .45s steps(1) 1; }
@@ -385,10 +388,10 @@ const CONTENT = {
 const BATTLE = {
   hp: 100,
   moves: [
-    { name: 'enthuvada', dmg: 16, hit: 0.8 },
-    { name: 'myre', dmg: 32, hit: 0.4 },
-    { name: 'vaayanokune', dmg: 8, hit: 0.75, stun: true },   // stops it regrowing next turn
-    { name: '4th move', heal: 25, hit: 1 },                     // PLACEHOLDER name
+    { name: 'enthuvada', dmg: 16, hit: 0.8, needs: ['hoard:enthuvada'], hint: 'find the note' },
+    { name: 'myre', dmg: 32, hit: 0.4, needs: ['hoard:myre'], hint: 'find the note' },
+    { name: 'vaayanokune', dmg: 8, hit: 0.75, stun: true, needs: ['hoard:vaayanokune'], hint: 'find the note' },   // stun stops it regrowing next turn
+    { name: '4th move', heal: 25, hit: 1, needs: CONTENT.photos.map((p) => `photo:${p.src}`), hint: 'find every photo' },   // PLACEHOLDER name
   ],
   foeHit: [12, 18],
   foeAccuracy: 0.9,
@@ -397,6 +400,7 @@ const BATTLE = {
     attacks: ['AXOLOTL used TAIL SLAP!', 'AXOLOTL used SUS STARE!', 'AXOLOTL used GILL WIGGLE!', 'AXOLOTL used SMUG FACE!'],
     youMiss: ['It missed!', 'It missed. AXOLOTL laughed.'],
     foeMiss: 'But it missed!',
+    noMoves: ['You have no moves!', 'AXOLOTL used TAIL SLAP!', "It's super effective!"],   // DRAFT, a fight with nothing found ends in one hit
     big: "It's super effective!",
     stun: 'AXOLOTL is too offended to regrow anything.',
     regrow: 'AXOLOTL regrew a gill! +20',
@@ -625,12 +629,13 @@ finds.forEach((el) => el.addEventListener('click', () => {
   count();
   if (found.size === total) { say(DIALOGUE.all); return; }
   if (found.size === 3 && total > 3 && stealBack(el)) return;
+  const unlocked = BATTLE.moves.filter((m) => m.needs.includes(el.dataset.find) && m.needs.every((k) => found.has(k)));
   const [kind] = el.dataset.find.split(':');
   const own = (kind === 'photo' ? CONTENT.photos : CONTENT.hoard)[el.dataset.index].say;
   let n;
   do { n = Math.floor(Math.random() * DIALOGUE.found.length); } while (n === lastLine && DIALOGUE.found.length > 1);
   lastLine = n;
-  say(`${own || DIALOGUE.found[n]} (${found.size}/${total})`);
+  say(`${own || DIALOGUE.found[n]} (${found.size}/${total})${unlocked.length ? ` · new move: ${unlocked.map((m) => m.name).join(', ')}` : ''}`);
 }));
 
 /* ── decorations: kelp along the bottom of each zone; one per zone hides a joke ── */
@@ -925,12 +930,20 @@ function float(text, colour, near) {
 }
 
 B.menu.innerHTML = BATTLE.moves.map((m, i) =>
-  `<button type="button" class="move" data-move="${i}">${esc(m.name)}</button>`).join('');
+  `<button type="button" class="move" data-move="${i}"><span class="mname"></span><small></small></button>`).join('');
 const moveButtons = [...B.menu.querySelectorAll('.move')];
+const known = (m) => m.needs.every((k) => found.has(k));       // a move works once you hold what it needs
+const knownMoves = () => BATTLE.moves.filter(known);
 const setMenu = (on) => {
   B.menu.hidden = !on;
-  moveButtons.forEach((b) => { b.disabled = !on; });
-  if (on) moveButtons[0].focus({ preventScroll: true });
+  moveButtons.forEach((b, i) => {
+    const m = BATTLE.moves[i], ok = known(m);
+    b.disabled = !on || !ok;
+    b.classList.toggle('locked', !ok);
+    b.querySelector('.mname').textContent = ok ? m.name : 'locked';
+    b.querySelector('small').textContent = ok ? '' : m.hint;
+  });
+  if (on) (moveButtons.find((b) => !b.disabled) || moveButtons[0]).focus({ preventScroll: true });
 };
 setMenu(false);
 drawBar(B.foeBar, fightState.foe);
@@ -938,6 +951,20 @@ drawBar(B.youBar, fightState.you);
 
 B.fight.addEventListener('click', async () => {
   B.fight.hidden = true;
+  if (!knownMoves().length) {                                  // nothing found: the axolotl wins in one hit
+    fightState.busy = true;
+    for (const line of BATTLE.lines.noMoves) {
+      await tell(line);
+      if (line === BATTLE.lines.noMoves[1]) {
+        fightState.you = 0;
+        flash(B.me, 'shake');
+        float(`-${BATTLE.hp}`, 'var(--pink)', B.me);
+        drawBar(B.youBar, 0);
+        await wait(400);
+      }
+    }
+    return lose();
+  }
   await tell(`What will you do?`);
   setMenu(true);
 });
@@ -992,7 +1019,7 @@ moveButtons.forEach((btn) => btn.addEventListener('click', async () => {
   if (fightState.you <= 0) return lose();
   fightState.busy = false;
   await tell('What will you do?');
-  setMenu(true);
+  setMenu(true);   // re-checked every turn: finds made mid-fight count
 }));
 
 async function win() {
